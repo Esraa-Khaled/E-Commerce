@@ -363,6 +363,56 @@ This checks the customer's order history and excludes products they have already
 This enhancement is optional and depends on the desired recommendation behavior.
 
 ___
+## Concurrency and Locking
+
+### 1. Lock a Specific Field (stock_quantity)
+
+PostgreSQL does not support locking individual columns using row-level locks. Locks are applied to entire rows.
+
+Therefore, we cannot lock only the stock_quantity field while allowing other transactions to update different fields in the same row independently.
+
+```
+BEGIN;
+
+-- Lock the row and read the current stock
+SELECT product_id, stock_quantity
+FROM product
+WHERE product_id = 211
+FOR UPDATE;
+
+-- Perform a safe update here, 
+UPDATE product
+SET stock_quantity = stock_quantity - 1
+WHERE product_id = 211
+  AND stock_quantity > 0;
+
+COMMIT;
+```
+
+### 2. Lock a Specific Product Row
+
+Write a transaction query to lock the entire product row where product_id = 211, preventing other transactions from updating or deleting it until the transaction finishes.
+
+```
+BEGIN;
+
+SELECT *
+FROM product
+WHERE product_id = 211
+FOR UPDATE;
+
+-- Perform your operations here.
+
+COMMIT;
+```
+
+#### Notes:
+
+- FOR UPDATE acquires an exclusive row-level lock.
+- Other transactions attempting to update or delete this row must wait until the current transaction finishes.
+- Other transactions can still read the row normally.
+- The lock is automatically released after COMMIT or ROLLBACK.
+___
 
 ## Denormalization
 
@@ -399,7 +449,7 @@ Benefits:
 Disadvantages:
 - Some data will be stored more than once.
 - We need to update the repeated or calculated values whenever the original data changes.
-___
+____
 
 ## Future Improvments
 
