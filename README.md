@@ -412,6 +412,88 @@ COMMIT;
 - Other transactions attempting to update or delete this row must wait until the current transaction finishes.
 - Other transactions can still read the row normally.
 - The lock is automatically released after COMMIT or ROLLBACK.
+
+### 3. Workaround: Lock Inventory Independently
+
+If the requirement is to prevent updates to stock_quantity while allowing other columns in the same product to be updated, we can separate inventory information into another table.
+
+This approach allows product information and inventory to be managed independently.
+
+Step 1: Create a PRODUCT_INVENTORY table
+```
+CREATE TABLE product_inventory (
+    product_id BIGINT PRIMARY KEY
+        REFERENCES product(product_id),
+    stock_quantity INTEGER NOT NULL DEFAULT 0
+);
+```
+If the PRODUCT table already contains stock quantities, migrate the existing values:
+```
+INSERT INTO product_inventory (product_id, stock_quantity)
+SELECT product_id, stock_quantity
+FROM product;
+```
+After verifying the migrated data, the old stock_quantity column can be removed from PRODUCT to avoid maintaining two sources of inventory data:
+```
+ALTER TABLE product
+DROP COLUMN stock_quantity;
+```
+
+Step 2: Transaction A – Lock the inventory row
+```
+BEGIN;
+
+SELECT stock_quantity
+FROM product_inventory
+WHERE product_id = 211
+FOR UPDATE;
+
+-- Perform inventory operations here.
+
+COMMIT;
+```
+This locks the inventory record for product 211.
+
+
+Step 3: Transaction B – Update other product information
+```
+BEGIN;
+
+UPDATE product
+SET name = 'Updated Product Name',
+    price = 500
+WHERE product_id = 211;
+
+COMMIT;
+```
+This transaction can proceed while Transaction A holds the inventory lock because it updates a different table.
+
+Step 4: Transaction C – Attempt another inventory update
+```
+BEGIN;
+
+UPDATE product_inventory
+SET stock_quantity = stock_quantity - 1
+WHERE product_id = 211;
+
+COMMIT;
+```
+This transaction must wait until Transaction A releases its lock.
+
+Notes:
+- Transaction A locks the inventory row.
+- Transaction B can update product information independently.
+- Transaction C cannot update the same inventory row until Transaction A finishes.
+- This approach works with PostgreSQL and MySQL.
+
+#### Summary 
+| Requirement | Solution |
+| ----------- | ---------|
+|Lock only one column directly | Not supported by PostgreSQL or MySQL |
+|Lock an entire product row | SELECT ... FOR UPDATE |
+| Independently lock inventory | Separate PRODUCT_INVENTORY table |
+|Allow product details to be updated while inventory is locked | Store product details and inventory in separate tables |
+|Release the lock | COMMIT or ROLLBACK |
 ___
 
 ## Denormalization
